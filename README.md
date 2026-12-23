@@ -5,7 +5,7 @@ A minimalist, translucent Windows desktop app for stock watchlists and portfolio
 ## Features
 
 - Dark glassmorphism floating window, draggable and always on top.
-- Editable watchlist with ticker, daily close price and daily percentage change.
+- Editable watchlist with latest available one-minute price and daily percentage change (daily-close fallback).
 - Portfolio positions with ticker, share quantity, average cost and currency.
 - Calculates invested capital, market value and unrealized profit/loss when a quote is available.
 - Stores your watchlist and portfolio locally in `%LOCALAPPDATA%\\NOVAStocks\\portfolio.json`.
@@ -15,7 +15,7 @@ A minimalist, translucent Windows desktop app for stock watchlists and portfolio
 
 ## Data source and limitations
 
-Market data is retrieved through `yfinance` from Yahoo Finance. This is an unofficial third-party interface: availability, rate limits, quote delays, symbols and coverage can vary. This initial version uses the latest available daily close, not a guaranteed real-time quote. A missing quote is shown as N/A; the app never fabricates market prices.
+Market data is retrieved through `yfinance` from Yahoo Finance. This is an unofficial third-party interface: availability, rate limits, quote delays, symbols and coverage can vary. This initial version uses the latest available one-minute intraday data when supplied by Yahoo Finance, falling back to the latest daily close. This is not a guaranteed real-time feed; delayed, incomplete or unavailable data may occur. A missing quote is shown as N/A; the app never fabricates market prices.
 
 Portfolio positions can carry a currency label. The summary totals are displayed only when all positions use the same currency; mixed-currency totals are intentionally suppressed. No FX conversion is performed.
 
