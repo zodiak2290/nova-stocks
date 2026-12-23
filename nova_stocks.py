@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import yfinance as yf
-from PySide6.QtCore import Qt, QTimer, QPoint
+from PySide6.QtCore import Qt, QTimer, QPoint, QThread, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QLinearGradient, QFont
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -130,6 +130,45 @@ class PositionDialog(QDialog):
             "avg_price": self.avg.value(),
             "currency": currency,
         }
+
+
+class QuoteWorker(QThread):
+    result_ready = Signal(dict, str)
+
+    def __init__(self, symbols: list[str], parent=None):
+        super().__init__(parent)
+        self.symbols = symbols
+
+    def run(self):
+        quotes: dict[str, dict[str, Any]] = {}
+        try:
+            data = yf.download(
+                tickers=" ".join(self.symbols),
+                period="5d",
+                interval="1d",
+                group_by="ticker",
+                auto_adjust=True,
+                progress=False,
+                threads=True,
+            )
+            for symbol in self.symbols:
+                try:
+                    frame = data[symbol] if len(self.symbols) > 1 else data
+                    close = frame["Close"].dropna()
+                    if len(close) >= 1:
+                        price = float(close.iloc[-1])
+                        previous = float(close.iloc[-2]) if len(close) >= 2 else price
+                        change = ((price - previous) / previous * 100) if previous else 0.0
+                        quotes[symbol] = {
+                            "price": price,
+                            "change": change,
+                            "date": str(close.index[-1]),
+                        }
+                except (KeyError, TypeError, ValueError, IndexError):
+                    continue
+            self.result_ready.emit(quotes, "")
+        except Exception as exc:
+            self.result_ready.emit({}, f"{type(exc).__name__}: {exc}")
 
 
 class NovaStocks(QWidget):
@@ -277,38 +316,42 @@ class NovaStocks(QWidget):
         return button
 
     def refresh_quotes(self):
-        self.market_status.setText("● UPDATING")
-        self.market_status.setStyleSheet("color:#f2c38b;font-size:9px;font-weight:700;")
-        QApplication.processEvents()
-        symbols = sorted(set(self.data.get("watchlist", []) + [p["symbol"] for p in self.data.get("positions", [])]))
+        if getattr(self, "quote_worker", None) and self.quote_worker.isRunning():
+            return
+        symbols = sorted(set(
+            self.data.get("watchlist", [])
+            + [position["symbol"] for position in self.data.get("positions", [])]
+        ))
         if not symbols:
             self.market_status.setText("● NO SYMBOLS")
             self._render()
             return
-        try:
-            # Batch download; use daily bars and do not fabricate prices when missing.
-            data = yf.download(
-                tickers=" ".join(symbols), period="5d", interval="1d",
-                group_by="ticker", auto_adjust=True, progress=False, threads=True
-            )
-            for symbol in symbols:
-                try:
-                    frame = data[symbol] if len(symbols) > 1 else data
-                    close = frame["Close"].dropna()
-                    if len(close) >= 1:
-                        price = float(close.iloc[-1])
-                        previous = float(close.iloc[-2]) if len(close) >= 2 else price
-                        change = ((price - previous) / previous * 100) if previous else 0.0
-                        self.quotes[symbol] = {"price": price, "change": change, "date": str(close.index[-1])}
-                except (KeyError, TypeError, ValueError, IndexError):
-                    continue
-            self.market_status.setText("● MARKET DATA")
-            self.market_status.setStyleSheet("color:#8bd5a8;font-size:9px;font-weight:700;")
-            self.footer.setText("Yahoo Finance · Daily close data · Not guaranteed real-time · Last refresh from provider")
-        except Exception as exc:
+        self.market_status.setText("● UPDATING")
+        self.market_status.setStyleSheet("color:#f2c38b;font-size:9px;font-weight:700;")
+        self.refresh_btn.setEnabled(False)
+        self.quote_worker = QuoteWorker(symbols, self)
+        self.quote_worker.result_ready.connect(self._quotes_loaded)
+        self.quote_worker.start()
+
+    def _quotes_loaded(self, quotes: dict[str, dict[str, Any]], error: str):
+        self.refresh_btn.setEnabled(True)
+        if error:
             self.market_status.setText("● OFFLINE")
             self.market_status.setStyleSheet("color:#ef8f8f;font-size:9px;font-weight:700;")
-            self.footer.setText(f"Quote update failed: {type(exc).__name__}. Last saved portfolio remains available.")
+            self.footer.setText(
+                f"Quote update failed ({error}). Previously retrieved quotes may be stale."
+            )
+        elif quotes:
+            self.quotes.update(quotes)
+            self.market_status.setText("● QUOTES LOADED")
+            self.market_status.setStyleSheet("color:#8bd5a8;font-size:9px;font-weight:700;")
+            self.footer.setText(
+                "Yahoo Finance · Latest available daily close · Not guaranteed real-time · Refreshes every 60 sec"
+            )
+        else:
+            self.market_status.setText("● NO QUOTES")
+            self.market_status.setStyleSheet("color:#f2c38b;font-size:9px;font-weight:700;")
+            self.footer.setText("No quotes were returned. Check ticker symbols or try again later.")
         self._render()
 
     def _render(self):
@@ -357,12 +400,23 @@ class NovaStocks(QWidget):
                     item.setForeground(QColor("#8bd5a8" if pnl >= 0 else "#ef8f8f"))
                 self.port_table.setItem(row, col, item)
 
-        all_priced = all(self.quotes.get(p["symbol"], {}).get("price") is not None for p in self.data.get("positions", []))
-        self.total_card.value.setText(money(total_value) if all_priced else "Partial data")
-        self.total_card.sub.setText("Market value · priced positions only" if not all_priced else "Market value of positions")
-        self.cost_card.value.setText(money(total_cost))
-        pnl_value = total_value - total_cost if all_priced else None
-        self.pnl_card.value.setText(money(pnl_value) if pnl_value is not None else "N/A")
+        positions = self.data.get("positions", [])
+        all_priced = all(self.quotes.get(p["symbol"], {}).get("price") is not None for p in positions)
+        currencies = {p.get("currency", "USD") for p in positions}
+        one_currency = len(currencies) <= 1
+        summary_currency = next(iter(currencies), "USD")
+        self.total_card.value.setText(
+            money(total_value, summary_currency) if all_priced and one_currency
+            else ("Mixed currencies" if not one_currency else "Partial data")
+        )
+        self.total_card.sub.setText(
+            "Market value of positions" if all_priced and one_currency
+            else "Totals require one currency" if not one_currency
+            else "Market value · priced positions only"
+        )
+        self.cost_card.value.setText(money(total_cost, summary_currency) if one_currency else "Mixed currencies")
+        pnl_value = total_value - total_cost if all_priced and one_currency else None
+        self.pnl_card.value.setText(money(pnl_value, summary_currency) if pnl_value is not None else "N/A")
         self.pnl_card.value.setStyleSheet(
             f"color:{'#8bd5a8' if pnl_value is None or pnl_value >= 0 else '#ef8f8f'};font-size:23px;font-weight:700;border:none;"
         )
