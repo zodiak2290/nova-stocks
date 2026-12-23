@@ -142,7 +142,7 @@ class QuoteWorker(QThread):
     def run(self):
         quotes: dict[str, dict[str, Any]] = {}
         try:
-            data = yf.download(
+            daily_data = yf.download(
                 tickers=" ".join(self.symbols),
                 period="5d",
                 interval="1d",
@@ -151,19 +151,43 @@ class QuoteWorker(QThread):
                 progress=False,
                 threads=True,
             )
+            intraday_data = yf.download(
+                tickers=" ".join(self.symbols),
+                period="1d",
+                interval="1m",
+                group_by="ticker",
+                auto_adjust=True,
+                progress=False,
+                threads=True,
+            )
+
             for symbol in self.symbols:
                 try:
-                    frame = data[symbol] if len(self.symbols) > 1 else data
-                    close = frame["Close"].dropna()
-                    if len(close) >= 1:
-                        price = float(close.iloc[-1])
-                        previous = float(close.iloc[-2]) if len(close) >= 2 else price
-                        change = ((price - previous) / previous * 100) if previous else 0.0
-                        quotes[symbol] = {
-                            "price": price,
-                            "change": change,
-                            "date": str(close.index[-1]),
-                        }
+                    daily_frame = daily_data[symbol] if len(self.symbols) > 1 else daily_data
+                    daily_close = daily_frame["Close"].dropna()
+                    if daily_close.empty:
+                        continue
+                    previous_close = (
+                        float(daily_close.iloc[-2])
+                        if len(daily_close) >= 2
+                        else float(daily_close.iloc[-1])
+                    )
+
+                    intraday_frame = intraday_data[symbol] if len(self.symbols) > 1 else intraday_data
+                    intraday_close = intraday_frame["Close"].dropna()
+                    if not intraday_close.empty:
+                        price = float(intraday_close.iloc[-1])
+                        quote_date = str(intraday_close.index[-1])
+                    else:
+                        price = float(daily_close.iloc[-1])
+                        quote_date = str(daily_close.index[-1])
+
+                    change = ((price - previous_close) / previous_close * 100) if previous_close else 0.0
+                    quotes[symbol] = {
+                        "price": price,
+                        "change": change,
+                        "date": quote_date,
+                    }
                 except (KeyError, TypeError, ValueError, IndexError):
                     continue
             self.result_ready.emit(quotes, "")
