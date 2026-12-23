@@ -17,7 +17,7 @@ A minimalist, translucent Windows desktop app for stock watchlists and portfolio
 
 Market data is retrieved through `yfinance` from Yahoo Finance. This is an unofficial third-party interface: availability, rate limits, quote delays, symbols and coverage can vary. This initial version uses the latest available daily close, not a guaranteed real-time quote. A missing quote is shown as N/A; the app never fabricates market prices.
 
-For now, portfolio calculations are per position currency and the summary aggregates the numeric values as USD. Keep positions in the same currency when reading the total summary. Currency conversion and mixed-currency portfolios are planned for a later version.
+Portfolio positions can carry a currency label. The summary totals are displayed only when all positions use the same currency; mixed-currency totals are intentionally suppressed. No FX conversion is performed.
 
 ## Requirements
 
