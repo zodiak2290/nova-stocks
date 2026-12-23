@@ -40,6 +40,12 @@ Portfolio positions can carry a currency label. The summary totals are displayed
 
 Your positions and watchlist are saved locally on your PC. The app does not upload your personal holdings to this repository. Ticker symbols are sent to Yahoo Finance when requesting market quotes.
 
+## Tests
+
+Run test.bat after installation to execute the unit tests. The suite uses Python unittest and does not call Yahoo Finance or require a network connection.
+
+Current coverage includes profit/loss calculations, missing quotes, mixed currencies, default data, JSON persistence and corrupted files.
+
 ## Development
 
 ```powershell
