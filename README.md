@@ -42,9 +42,11 @@ Your positions and watchlist are saved locally on your PC. The app does not uplo
 
 ## Tests
 
-Run test.bat after installation to execute the unit tests. The suite uses Python unittest and does not call Yahoo Finance or require a network connection.
+Run `test.bat` after installation to execute both unit and GUI end-to-end tests. The suite uses Python unittest and Qt's offscreen platform; it does not require a Yahoo Finance connection.
 
-Current coverage includes profit/loss calculations, missing quotes, mixed currencies, default data, JSON persistence and corrupted files.
+**Unit tests** cover profit/loss calculations, missing quotes, mixed currencies, default data, JSON persistence and corrupted files.
+
+**End-to-end tests** launch the actual Qt window and exercise watchlist rendering, adding/removing tickers, adding/editing/deleting portfolio positions, summary rendering and tab navigation. Quote responses and confirmation dialogs are controlled in tests so results are deterministic.
 
 ## Development
 
