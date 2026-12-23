@@ -25,6 +25,37 @@ def money(value: float, currency: str = "USD") -> str:
     return f"{currency} {value:,.2f}"
 
 
+def calculate_position_metrics(position: dict[str, Any], quote: dict[str, Any] | None) -> dict[str, float | None]:
+    """Calculate cost, market value and unrealized P/L for one position."""
+    quantity = float(position["quantity"])
+    cost = quantity * float(position["avg_price"])
+    price = quote.get("price") if quote else None
+    if price is None:
+        return {"cost": cost, "price": None, "value": None, "pnl": None}
+    market_price = float(price)
+    value = quantity * market_price
+    return {"cost": cost, "price": market_price, "value": value, "pnl": value - cost}
+
+
+def calculate_portfolio_summary(positions: list[dict[str, Any]], quotes: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Return aggregate totals only when quotes and currencies are consistent."""
+    currencies = {p.get("currency", "USD").upper() for p in positions}
+    one_currency = len(currencies) <= 1
+    currency = next(iter(currencies), "USD")
+    metrics = [calculate_position_metrics(p, quotes.get(p["symbol"])) for p in positions]
+    all_priced = all(item["value"] is not None for item in metrics)
+    total_cost = sum(float(item["cost"]) for item in metrics)
+    total_value = sum(float(item["value"]) for item in metrics if item["value"] is not None)
+    return {
+        "currency": currency if one_currency else None,
+        "mixed_currencies": not one_currency,
+        "all_priced": all_priced,
+        "total_cost": total_cost if one_currency else None,
+        "total_value": total_value if one_currency and all_priced else None,
+        "pnl": total_value - total_cost if one_currency and all_priced else None,
+    }
+
+
 def load_data() -> dict[str, Any]:
     APP_DIR.mkdir(parents=True, exist_ok=True)
     if not DATA_FILE.exists():
@@ -425,22 +456,22 @@ class NovaStocks(QWidget):
                 self.port_table.setItem(row, col, item)
 
         positions = self.data.get("positions", [])
-        all_priced = all(self.quotes.get(p["symbol"], {}).get("price") is not None for p in positions)
-        currencies = {p.get("currency", "USD") for p in positions}
-        one_currency = len(currencies) <= 1
-        summary_currency = next(iter(currencies), "USD")
-        self.total_card.value.setText(
-            money(total_value, summary_currency) if all_priced and one_currency
-            else ("Mixed currencies" if not one_currency else "Partial data")
-        )
-        self.total_card.sub.setText(
-            "Market value of positions" if all_priced and one_currency
-            else "Totals require one currency" if not one_currency
-            else "Market value · priced positions only"
-        )
-        self.cost_card.value.setText(money(total_cost, summary_currency) if one_currency else "Mixed currencies")
-        pnl_value = total_value - total_cost if all_priced and one_currency else None
-        self.pnl_card.value.setText(money(pnl_value, summary_currency) if pnl_value is not None else "N/A")
+        summary = calculate_portfolio_summary(positions, self.quotes)
+        currency = summary["currency"]
+        if summary["mixed_currencies"]:
+            self.total_card.value.setText("Mixed currencies")
+            self.total_card.sub.setText("Totals require one currency")
+            self.cost_card.value.setText("Mixed currencies")
+        else:
+            self.total_card.value.setText(
+                money(summary["total_value"], currency) if summary["all_priced"] else "Partial data"
+            )
+            self.total_card.sub.setText(
+                "Market value of positions" if summary["all_priced"] else "Market value · priced positions only"
+            )
+            self.cost_card.value.setText(money(summary["total_cost"], currency))
+        pnl_value = summary["pnl"]
+        self.pnl_card.value.setText(money(pnl_value, currency) if pnl_value is not None else "N/A")
         self.pnl_card.value.setStyleSheet(
             f"color:{'#8bd5a8' if pnl_value is None or pnl_value >= 0 else '#ef8f8f'};font-size:23px;font-weight:700;border:none;"
         )
